@@ -134,7 +134,12 @@ uv run tender-extract extract examples/example.pdf \
   --model your-loaded-model
 ```
 
-本地地址、localhost、私网 IP 会被识别为本地 endpoint，不会因为云端 LLM 隐私策略而自动对发送文本做 PII 脱敏。
+本地地址、localhost、私网 IP 会被识别为本地 endpoint，自动直连（绕过系统 `HTTP_PROXY` / `ALL_PROXY` 等代理环境变量），且不会因为云端 LLM 隐私策略而自动对发送文本做 PII 脱敏。
+
+## 批量合并调用与 SQLite 缓存
+
+- **同上下文批量合并**：同一模块或相同原文上下文的多个缺失/低置信字段会自动合并为单次 JSON 批量请求（默认每批最多 6 个字段，多上下文组并发请求），显著降低串行调用延迟与重复系统提示词开销；当上游模型返回格式异常时自动回退单字段抽取。
+- **并发安全 SQLite 缓存**：默认启用 `<cache_dir>/llm_cache.sqlite3`（WAL 模式 + `busy_timeout` + TTL 过期 + LRU 容量上限淘汰），缓存键仍保持**单字段粒度**，批量抽取结果可直接被后续单字段或子集请求复用；若目录中存在旧版 `llm_cache.json`，首次启动会自动平滑迁移。可通过 YAML `cache.expire_hours` 或服务端环境变量 `TENDER_SERVER_CACHE_TTL_HOURS` 控制缓存有效期。
 
 ## 任意 OpenAI-compatible endpoint
 
