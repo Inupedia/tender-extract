@@ -18,6 +18,8 @@ class FieldMerger:
     def __init__(self):
         self.merge_strategies = {
             "bid_amount": self._merge_amount_field,
+            "budget_amount": self._merge_amount_field,
+            "max_price_limit": self._merge_amount_field,
             "amount": self._merge_amount_field,
             "bid_date": self._merge_date_field,
             "date": self._merge_date_field,

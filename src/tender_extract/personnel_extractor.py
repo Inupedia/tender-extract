@@ -30,6 +30,9 @@ class PersonnelInfo:
     certificates: List[Dict[str, str]] = field(default_factory=list)  # 证书列表
     contact: str = ""  # 联系方式
     confidence: float = 0.0
+    source_start: int = -1
+    source_end: int = -1
+    source_text: str = ""
 
 
 @dataclass
@@ -43,6 +46,9 @@ class CertificateInfo:
     issuer: str = ""  # 发证机构
     level: str = ""  # 等级
     major: str = ""  # 专业
+    source_start: int = -1
+    source_end: int = -1
+    source_text: str = ""
 
 
 class PersonnelExtractor:
@@ -170,8 +176,7 @@ class PersonnelExtractor:
         personnel_list.extend(text_personnel)
 
         # 3. 提取散落的身份证号
-        id_cards = self._extract_id_cards(text)
-        for id_card, confidence in id_cards:
+        for id_card, confidence, id_start, id_end in self._extract_id_cards_with_offsets(text):
             # 检查是否已有此身份证号的人员
             existing = [p for p in personnel_list if p.id_card == id_card]
             if not existing:
@@ -180,7 +185,10 @@ class PersonnelExtractor:
                 personnel_list.append(PersonnelInfo(
                     name=name or "未知",
                     id_card=id_card,
-                    confidence=confidence
+                    confidence=confidence,
+                    source_start=id_start,
+                    source_end=id_end,
+                    source_text=id_card,
                 ))
 
         # 4. 去重合并
@@ -204,6 +212,9 @@ class PersonnelExtractor:
                 cert = CertificateInfo(
                     cert_type=cert_type,
                     cert_number=cert_number,
+                    source_start=match.start(1),
+                    source_end=match.end(1),
+                    source_text=match.group(0).strip(),
                 )
                 cert.holder_name = self._find_nearby_name(
                     text, cert_number, search_range=200
@@ -236,7 +247,10 @@ class PersonnelExtractor:
                         id_card = groups[2].strip()
                         personnel.append(PersonnelInfo(
                             name=name, role=role, id_card=id_card,
-                            confidence=0.95
+                            confidence=0.95,
+                            source_start=match.start(1),
+                            source_end=match.end(1),
+                            source_text=match.group(0).strip(),
                         ))
                     elif len(groups) >= 4:
                         # 姓名 | 身份证号 | 学历 | 专业
@@ -246,7 +260,10 @@ class PersonnelExtractor:
                         personnel.append(PersonnelInfo(
                             name=name, id_card=id_card,
                             education=education, major=major,
-                            confidence=0.95
+                            confidence=0.95,
+                            source_start=match.start(1),
+                            source_end=match.end(1),
+                            source_text=match.group(0).strip(),
                         ))
 
         return personnel
@@ -259,7 +276,14 @@ class PersonnelExtractor:
             for match in pattern.finditer(text):
                 name = match.group(1).strip()
                 if self._is_valid_name(name):
-                    person = PersonnelInfo(name=name, role=role, confidence=0.85)
+                    person = PersonnelInfo(
+                        name=name,
+                        role=role,
+                        confidence=0.85,
+                        source_start=match.start(1),
+                        source_end=match.end(1),
+                        source_text=match.group(0).strip(),
+                    )
 
                     # 在姓名附近搜索更多信息
                     context = text[max(0, match.start()-100):match.end()+500]
@@ -273,6 +297,13 @@ class PersonnelExtractor:
 
     def _extract_id_cards(self, text: str) -> List[Tuple[str, float]]:
         """提取所有身份证号"""
+        return [
+            (id_card, confidence)
+            for id_card, confidence, _, _ in self._extract_id_cards_with_offsets(text)
+        ]
+
+    def _extract_id_cards_with_offsets(self, text: str) -> List[Tuple[str, float, int, int]]:
+        """提取所有身份证号及其字符偏移"""
         results = []
         seen = set()
 
@@ -281,7 +312,7 @@ class PersonnelExtractor:
                 id_card = match.group(1).strip().upper()
                 if id_card not in seen and self._validate_id_card(id_card):
                     seen.add(id_card)
-                    results.append((id_card, confidence))
+                    results.append((id_card, confidence, match.start(1), match.end(1)))
 
         return results
 
@@ -387,6 +418,10 @@ class PersonnelExtractor:
                     existing.graduation_school = person.graduation_school
                 if person.confidence > existing.confidence:
                     existing.confidence = person.confidence
+                if existing.source_start < 0 and person.source_start >= 0:
+                    existing.source_start = person.source_start
+                    existing.source_end = person.source_end
+                    existing.source_text = person.source_text
                 existing.certificates.extend(person.certificates)
             else:
                 # 检查是否有同名人员已按身份证号存储
@@ -402,6 +437,10 @@ class PersonnelExtractor:
                             v.education = person.education
                         if not v.major and person.major:
                             v.major = person.major
+                        if v.source_start < 0 and person.source_start >= 0:
+                            v.source_start = person.source_start
+                            v.source_end = person.source_end
+                            v.source_text = person.source_text
                         name_exists = True
                         break
                 if not name_exists:

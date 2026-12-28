@@ -70,11 +70,30 @@ def test_action_deadline_beats_old_credit_window_date():
         "八、开标时间及地点：本次招标将于2026-06-18 10:00:00 时整开标。\n"
     )
     result = ConfigurableExtractionEngine().extract_all_fields(text)
-    assert result["bid_date"].primary_value == "2026-06-1810:00:00"
+    assert result["bid_date"].primary_value == "2026-06-18 10:00:00"
+    assert result["bid_date"].values[0].normalized_value == "2026-06-18T10:00:00"
     assert result["bid_date"].confidence == 0.98
 
 
 def test_split_line_deadline_is_joined_by_date_cleaner():
     text = "投标截止时间：2026-4-30\n9:30，迟到或不符合规定的投标文件恕不接受。\n"
     result = ConfigurableExtractionEngine().extract_all_fields(text)
-    assert result["bid_date"].primary_value == "2026-4-309:30"
+    assert result["bid_date"].primary_value == "2026-4-30 9:30"
+    assert result["bid_date"].values[0].normalized_value == "2026-04-30T09:30"
+
+
+def test_fine_grained_budget_limit_agency_and_numbered_field_boundaries():
+    text = (
+        "项目名称：河南省第四监狱2026-2027年度罪犯配餐中心猪肉、牛羊肉采购项目\n"
+        "3、采购方式：公开招标\n"
+        "预算金额：12,950,000.00元\n"
+        "最高限价：2,050,000.00元\n"
+        "采购代理机构：华睿诚项目管理有限公司\n"
+        "保证金：\n（1）投标人须按规定提交\n"
+    )
+    result = ConfigurableExtractionEngine().extract_all_fields(text)
+    assert result["project_name"].primary_value == "河南省第四监狱2026-2027年度罪犯配餐中心猪肉、牛羊肉采购项目"
+    assert result["budget_amount"].values[0].normalized_value == "12950000.00"
+    assert result["max_price_limit"].values[0].normalized_value == "2050000.00"
+    assert result["procurement_agent"].primary_value == "华睿诚项目管理有限公司"
+    assert "deposit" not in result

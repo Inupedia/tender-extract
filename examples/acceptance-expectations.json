@@ -2,25 +2,104 @@
   "example.pdf": {
     "project_name": "合肥市公安局瑶海分局雪亮工程支网一期、二期、三期运维服务采购项目",
     "project_number": "2024BFFFZ01583",
-    "tenderer": "合肥市公安局瑶海分局"
+    "tenderer": "合肥市公安局瑶海分局",
+    "procurement_agent": "合肥市政府采购中心",
+    "budget_amount": "437.677万元",
+    "contact_info": "055166223642",
+    "bid_date": "2024年7月1日17时30分"
   },
   "public-01-beijing-landscape-lighting-2024.pdf": {
     "project_name": "2024 年-2026 年市属景观照明设施维护项目",
     "project_number": "TAHP-ZB-2023-1790",
-    "tenderer": "北京市城市管理委员会"
+    "tenderer": "北京市城市管理委员会",
+    "procurement_agent": "中和德汇工程技术有限公司",
+    "budget_amount": "9373.99万元",
+    "contact_info": "01063728378"
+  },
+  "public-02-shaanxi-xianyang-water-smart-2026.pdf": {
+    "project_name": "咸阳市水环境综合智慧监管平台建设项目(第1 阶段）",
+    "project_number": "HRC-ZBDL-2026-00170",
+    "tenderer": "咸阳市环境监测站",
+    "procurement_agent": "华睿诚项目管理有限公司",
+    "budget_amount": "12950000.00元",
+    "max_price_limit": "2050000.00元",
+    "bid_date": "2026年03月06日09时00分"
+  },
+  "public-03-henan-tanghe-2026.pdf": {
+    "project_name": "唐河县农业农村局唐河县2025年花生绿色高产高效行动项目",
+    "tenderer": "唐河县农业农村局",
+    "procurement_agent": "河南昶永工程咨询有限公司",
+    "budget_amount": "3930000元",
+    "contact_info": "037768513077"
   },
   "public-04-shanghai-single-source-2026.pdf": {
+    "project_name": "上海大学文献资源与学科服务建设项目——AMS、AIP、RSC、EI 等数据库访问服务",
+    "project_number": "310000000251015142271-00280379",
     "tenderer": "上海大学",
-    "bid_date": "2026-01-0514:00:00"
+    "procurement_agent": "江苏省华采招标有限公司",
+    "budget_amount": "2350000.00元",
+    "bid_date": "2026-01-05 14:00:00"
+  },
+  "public-05-shanghai-open-bid-20312273.pdf": {
+    "project_name": "2026 年度上海市公安局奉贤分局水上治安派出所船管员服务项目",
+    "project_number": "310120000260130173136-20312273",
+    "procurement_agent": "上海古烁工程项目管理有限公司",
+    "budget_amount": "2100000.00元",
+    "bid_date": "2026-02-26 09:30:00"
+  },
+  "public-06-henan-zhengzhou-2026-312.pdf": {
+    "project_name": "河南省第四监狱2026-2027年度罪犯配餐中心猪肉、牛羊肉采购项目",
+    "procurement_agent": "河南荣旗工程管理有限公司",
+    "budget_amount": "1800000元",
+    "max_price_limit": "1800000元",
+    "contact_info": "037962133610"
+  },
+  "public-07-shanghai-digital-ops-2026.pdf": {
+    "project_name": "市政府外办2026 年数字化项目运维和综合保障",
+    "project_number": "310000000251112151504-00300331",
+    "tenderer": "上海市大数据中心",
+    "procurement_agent": "上海信产管理咨询有限公司",
+    "budget_amount": "1801216.00元",
+    "max_price_limit": "1801216.00元",
+    "bid_date": "2026年1月20日"
+  },
+  "public-08-shaanxi-baoji-books-2025.pdf": {
+    "project_name": "2025 年纸质图书采购项目",
+    "project_number": "ZX2025-05-42",
+    "tenderer": "宝鸡文理学院",
+    "budget_amount": "300000.00元",
+    "max_price_limit": "160000.00元",
+    "contact_info": "02988110800"
+  },
+  "public-09-henan-shangqiu-2026.pdf": {
+    "project_name": "商丘市城市管理局商丘市生活垃圾焚烧飞灰资源化利用处置服务项目(三次)",
+    "tenderer": "商丘市城市管理局",
+    "procurement_agent": "河南同舟工程咨询有限公司",
+    "budget_amount": "4500000元",
+    "max_price_limit": "4500000元",
+    "bid_date": "2026年2月10日"
   },
   "public-10-shanghai-exam-equipment-2026.pdf": {
     "project_name": "2026 年长宁区标准化考点设备更新、增补公开招标项目",
+    "project_number": "310105000260312192001-05332599",
     "tenderer": "上海市长宁区教育局",
+    "procurement_agent": "上海申厚建设咨询事务所有限公司",
+    "budget_amount": "9323695.00元",
     "bid_date": "2026年4月29日10:00"
   },
   "public-11-shanghai-population-service-2026.pdf": {
     "project_name": "人口管理特保（2026）",
+    "project_number": "310120000260320196302-20357257",
     "tenderer": "上海市奉贤区人口综合管理服务中心",
-    "bid_date": "2026-06-1810:00:00"
+    "procurement_agent": "上海建势建设咨询有限公司",
+    "budget_amount": "2850000元",
+    "bid_date": "2026-06-18 10:00:00"
+  },
+  "public-12-shanghai-xuhui-municipal-2026.pdf": {
+    "project_name": "2026 年徐汇区市政设施养护（第二次）政府采购项目",
+    "tenderer": "徐汇区市政管理中心",
+    "procurement_agent": "上海市徐汇区政府采购中心",
+    "contact_info": "13701936961",
+    "bid_date": "2026-4-30 9:30"
   }
 }

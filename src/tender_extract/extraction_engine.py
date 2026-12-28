@@ -38,9 +38,13 @@ class ExtractionEngine:
         all_values: list[EvidenceSpan] = []
         for pattern, confidence, description in compiled:
             for match in pattern.finditer(text):
-                raw = match.group(1) if match.groups() else match.group(0)
+                raw = ""
+                if match.groups():
+                    raw = next((g for g in match.groups() if g is not None), "")
+                else:
+                    raw = match.group(0)
                 raw = (raw or "").strip()
-                if not raw or len(raw) < 2:
+                if not raw or (len(raw) < 2 and not raw.isdigit()):
                     continue
                 cleaned, unit, normalized = self._clean_value(raw, field_name, match.group(0))
                 if not cleaned:
@@ -82,13 +86,14 @@ class ExtractionEngine:
     ) -> tuple[Optional[str], Optional[str], Optional[str]]:
         value = value.strip()
         value = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", value)
-        if field_name in ("bid_amount", "deposit"):
+        if field_name in ("bid_amount", "deposit", "budget_amount", "max_price_limit"):
             return self._clean_amount(value, full_match)
         if field_name == "bid_date":
-            return self._clean_date(value), None, None
+            cleaned_date, iso_date = self._clean_date_with_iso(value)
+            return cleaned_date, None, iso_date
         if field_name == "contact_info":
             return self._clean_contact(value), None, None
-        if field_name in ("bidder", "tenderer"):
+        if field_name in ("bidder", "tenderer", "procurement_agent"):
             return self._clean_company(value), None, None
         if field_name == "legal_representative":
             return self._clean_person_name(value), None, None
@@ -127,11 +132,36 @@ class ExtractionEngine:
         return display, unit, f"{yuan:.2f}"
 
     def _clean_date(self, value: str) -> Optional[str]:
-        value = re.sub(r"\s+", "", value)
-        return value or None
+        cleaned, _ = self._clean_date_with_iso(value)
+        return cleaned
+
+    def _clean_date_with_iso(self, value: str) -> tuple[Optional[str], Optional[str]]:
+        text = re.sub(r"\s+", " ", value.strip())
+        if not text:
+            return None, None
+        # Strip whitespace around Chinese date/time markers and separators
+        text = re.sub(r"\s*([年月日时分秒/\-:：])\s*", r"\1", text)
+        # Preserve or restore a single space between numeric YYYY-M-D and numeric H:MM(:SS)
+        text = re.sub(
+            r"^(\d{4}[-/]\d{1,2}[-/]\d{1,2})\s+(\d{1,2}[:：]\d{2}(?:[:：]\d{2})?)$",
+            r"\1 \2",
+            text,
+        )
+        text = re.sub(
+            r"^(\d{4}[-/]\d{1,2}[-/]\d{2})(\d{2}[:：]\d{2}(?:[:：]\d{2})?)$",
+            r"\1 \2",
+            text,
+        )
+        iso = _normalize_datetime_iso(text)
+        return text or None, iso
 
     def _clean_contact(self, value: str) -> Optional[str]:
-        value = re.sub(r"[\s\-—]", "", value)
+        raw = value.strip()
+        if raw.startswith("[") and raw.endswith("]"):
+            return None
+        if "所在地]" in raw or "待填" in raw or "合同中心" in raw:
+            return None
+        value = re.sub(r"[\s\-—]", "", raw)
         if re.match(r"^1[3-9]\d{9}$", value):
             return value
         if re.match(r"^0\d{2,3}\d{7,8}$", value):
@@ -156,11 +186,14 @@ class ExtractionEngine:
         return value if len(value) >= 5 else None
 
     def _validate_value(self, value: str, field_name: str) -> bool:
-        if not value or len(value) < 2:
+        if not value or (len(value) < 2 and not value.isdigit()):
             return False
-        if value in {"无", "暂无", "略", "详见", "见附件", "以上", "以下", "如下"}:
+        if value in {
+            "无", "暂无", "略", "详见", "见附件", "以上", "以下", "如下",
+            "姓名", "职务", "角色", "身份证号", "联系方式", "备注", "金额", "日期",
+        }:
             return False
-        if field_name in ("bid_amount", "deposit"):
+        if field_name in ("bid_amount", "deposit", "budget_amount", "max_price_limit"):
             try:
                 if not re.search(r"[壹贰叁肆伍陆柒捌玖]", value):
                     num = float(re.sub(r"[^\d.]", "", value) or "0")
@@ -178,11 +211,42 @@ class ExtractionEngine:
 
     def _deduplicate_values(self, values: list[EvidenceSpan]) -> list[EvidenceSpan]:
         seen: dict[str, EvidenceSpan] = {}
-        for item in values:
+        first_index: dict[str, int] = {}
+        for idx, item in enumerate(values):
             key = (item.normalized_value or item.value).strip().lower()
+            if key not in first_index:
+                first_index[key] = idx
             if key not in seen or item.confidence > seen[key].confidence:
                 seen[key] = item
-        return list(seen.values())
+
+        # 按置信度与跨度长度降序淘汰同一原文区间内被完整包含的截断子串，随后恢复文档原始先后顺序
+        ordered = sorted(
+            seen.items(),
+            key=lambda pair: (
+                pair[1].confidence,
+                len(pair[1].normalized_value or pair[1].value),
+                pair[1].end - pair[1].start,
+            ),
+            reverse=True,
+        )
+        kept_pairs: list[tuple[str, EvidenceSpan]] = []
+        for key, item in ordered:
+            item_norm = (item.normalized_value or item.value).strip().lower()
+            item_val = item.value.strip().lower()
+            subsumed = False
+            for _, kept in kept_pairs:
+                if item.start >= 0 and kept.start >= 0:
+                    if kept.start <= item.start and item.end <= kept.end:
+                        kept_norm = (kept.normalized_value or kept.value).strip().lower()
+                        kept_val = kept.value.strip().lower()
+                        if (item_norm and item_norm in kept_norm) or (item_val and item_val in kept_val):
+                            subsumed = True
+                            break
+            if not subsumed:
+                kept_pairs.append((key, item))
+
+        kept_pairs.sort(key=lambda pair: first_index[pair[0]])
+        return [item for _, item in kept_pairs]
 
     def _detect_conflicts(self, values: list[EvidenceSpan]) -> list[str]:
         if len(values) <= 1:
@@ -266,3 +330,28 @@ def chinese_amount_to_yuan(text: str) -> Optional[float]:
             current_number = 0
     total += current_section + current_number
     return total if total > 0 else None
+
+
+_ISO_DATETIME_RE = re.compile(
+    r"^(20\d{2}|19\d{2})[-/年](\d{1,2})[-/月](\d{1,2})日?"
+    r"(?:\s*(\d{1,2})[:：时](\d{1,2})(?:[:：分](\d{1,2}))?\s*[分秒]?)?$"
+)
+
+
+def _normalize_datetime_iso(text: str) -> Optional[str]:
+    match = _ISO_DATETIME_RE.match(text.strip())
+    if not match:
+        return None
+    year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    if not (1 <= month <= 12 and 1 <= day <= 31):
+        return None
+    if match.group(4) is None:
+        return f"{year:04d}-{month:02d}-{day:02d}"
+    hour, minute = int(match.group(4)), int(match.group(5))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    if match.group(6) is not None:
+        second = int(match.group(6))
+        if 0 <= second <= 59:
+            return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}"
+    return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}"

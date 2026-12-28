@@ -1,16 +1,17 @@
-"""统一抽取流水线：解析 → 切块 → 模块路由 → 规则抽取 → 按需 LLM → 合并。"""
+"""统一抽取流水线：单次解析 → 切块/路由 → 单遍规则抽取 → 批量 LLM 复核/恢复 → 合并与全量证据定位。"""
 from __future__ import annotations
 
 import logging
 import time
 from pathlib import Path
+from typing import Optional
 
 from .chunker import ChunkingConfig, DocumentChunker
 from .configurable_engine import ConfigurableExtractionEngine
 from .dedupe import DeduplicationEngine
 from .document_parser import DocumentParser
 from .evidence import EvidenceLocator
-from .field_registry import get_expected_fields_for_modules
+from .field_registry import FIELD_REGISTRY, get_expected_fields_for_modules
 from .llm_router import LLMRouter
 from .merge import FieldMerger
 from .module_router import ModuleRouter, RoutedChunk
@@ -32,22 +33,35 @@ logger = logging.getLogger(__name__)
 
 
 class ExtractionPipeline:
-    """单文档抽取。每次调用独立持有人员/证书，不会跨文件串数据。"""
+    """单文档抽取。支持外部注入可复用的无状态解析/规则组件以降低 HTTP 服务每请求初始化开销。"""
 
-    def __init__(self, config: ProcessingConfig):
+    def __init__(
+        self,
+        config: ProcessingConfig,
+        *,
+        parser: Optional[DocumentParser] = None,
+        chunker: Optional[DocumentChunker] = None,
+        router: Optional[ModuleRouter] = None,
+        engine: Optional[ConfigurableExtractionEngine] = None,
+        personnel_extractor: Optional[PersonnelExtractor] = None,
+        merger: Optional[FieldMerger] = None,
+    ):
         self.config = config
-        self.parser = DocumentParser(use_ocr=config.use_ocr)
-        self.chunker = DocumentChunker(
+        self.parser = parser or DocumentParser(use_ocr=config.use_ocr)
+        self.chunker = chunker or DocumentChunker(
             ChunkingConfig(
                 max_tokens=config.max_chunk_tokens,
                 overlap_tokens=config.overlap_tokens,
                 min_chunk_tokens=200,
             )
         )
-        self.router = ModuleRouter()
-        self.engine = ConfigurableExtractionEngine(config.custom_patterns)
-        self.personnel_extractor = PersonnelExtractor()
-        self.merger = FieldMerger()
+        self.router = router or ModuleRouter()
+        self.engine = engine or ConfigurableExtractionEngine(
+            config.custom_patterns,
+            config.custom_fields,
+        )
+        self.personnel_extractor = personnel_extractor or PersonnelExtractor()
+        self.merger = merger or FieldMerger()
         self.llm = LLMRouter(config)
         self.ner = NERExtractor(use_foolnltk=config.use_ner) if config.use_ner else None
 
@@ -68,19 +82,8 @@ class ExtractionPipeline:
             routed = self.router.route_chunks(chunks)
             routing_summary = self.router.get_routing_summary(routed)
 
-        # 全文规则抽取保证关键标注不因切块边界丢失；YAML 规则已叠加到 active engine。
+        # 单遍全文规则抽取：保留精确字符偏移，避免以往“全文+多模块切片”重复跑相同正则的 CPU 开销。
         fields = self.engine.extract_all_fields(content)
-
-        # 模块补抽只执行该模块真实存在的规则；不能用 None 回退为“全规则”。
-        for item in routed:
-            targets = self.router.get_module_target_fields(item.module_id)
-            known = [name for name in targets if name in self.engine._compiled_patterns]
-            if not known:
-                continue
-            chunk_fields = self.engine.extract_all_fields(item.chunk.content, target_fields=known)
-            offset = _chunk_offset(content, item.chunk)
-            _lift_offsets(chunk_fields, offset, content)
-            fields = _merge_field_maps(fields, chunk_fields)
 
         if self.ner:
             ner_fields = self.ner.extract_entities(content, content)
@@ -89,17 +92,25 @@ class ExtractionPipeline:
         personnel = self.personnel_extractor.extract_personnel(content)
         certificates = self.personnel_extractor.extract_certificates(content)
 
+        custom_descriptions = {
+            spec.name: spec.description
+            for spec in self.config.custom_fields
+            if spec.description
+        }
         low_conf = self.engine.get_low_confidence_fields(fields, self.config.confidence_threshold)
         llm_calls = 0
 
-        # 已命中但低置信/冲突：LLM 复核。
+        # 1) 已命中但低置信/冲突字段：批量 LLM 复核。
         if self.llm.is_enabled():
+            review_requests: list[LLMRequest] = []
+            review_contexts: dict[str, str] = {}
             for name in list(low_conf):
                 field = fields.get(name)
                 if field is None or not self.llm.should_use_llm(field, self.config.confidence_threshold):
                     continue
                 context = self.llm.get_minimal_evidence_context(field, content)
-                response = self.llm.extract_with_llm(
+                review_contexts[name] = context
+                review_requests.append(
                     LLMRequest(
                         chunk_text=context,
                         field_name=name,
@@ -107,22 +118,53 @@ class ExtractionPipeline:
                         existing_values=[v.value for v in field.values[:5]],
                     )
                 )
-                if response:
-                    fields[name] = self.llm.merge_llm_results(field, response, context)
-                    llm_calls += 1
-                else:
-                    warnings.append(f"LLM 未返回字段 {name}")
+            if review_requests:
+                review_responses = self.llm.extract_batch_with_llm(
+                    review_requests,
+                    field_descriptions=custom_descriptions,
+                )
+                for req in review_requests:
+                    response = review_responses.get(req.field_name)
+                    target_field = fields.get(req.field_name)
+                    if response and target_field is not None:
+                        fields[req.field_name] = self.llm.merge_llm_results(
+                            target_field,
+                            response,
+                            review_contexts[req.field_name],
+                        )
+                        llm_calls += 1
+                    else:
+                        warnings.append(f"LLM 未返回字段 {req.field_name}")
 
-        # 规则完全未命中的字段：由 Router/Field Registry 给出明确 extraction plan，再让 LLM 恢复。
+        # 2) 规则未命中字段 + 动态自定义字段：按模块聚合相同上下文后批量 LLM 恢复。
         module_ids = {item.module_id for item in routed if item.module_id != "general"}
-        expected_fields = get_expected_fields_for_modules(module_ids)
+        expected_fields = set(get_expected_fields_for_modules(module_ids))
+        custom_llm_fields = {
+            spec.name
+            for spec in self.config.custom_fields
+            if spec.llm_extract
+        }
+        expected_fields.update(custom_llm_fields)
         missing_fields = sorted(expected_fields.difference(fields))
-        if self.llm.is_enabled() and self.config.recover_missing_fields_with_llm:
+
+        if self.llm.is_enabled() and (self.config.recover_missing_fields_with_llm or custom_llm_fields):
+            missing_requests: list[LLMRequest] = []
+            missing_contexts: dict[str, str] = {}
+            module_context_cache: dict[str, str] = {}
+
             for name in missing_fields:
-                if not self.llm.should_recover_missing(name):
+                is_custom = name in custom_llm_fields
+                if not is_custom and not self.llm.should_recover_missing(name):
                     continue
-                context = _missing_field_context(routed, self.router, name, content)
-                response = self.llm.extract_with_llm(
+                context = _shared_missing_field_context(
+                    routed,
+                    self.router,
+                    name,
+                    content,
+                    module_context_cache=module_context_cache,
+                )
+                missing_contexts[name] = context
+                missing_requests.append(
                     LLMRequest(
                         chunk_text=context,
                         field_name=name,
@@ -130,22 +172,26 @@ class ExtractionPipeline:
                         existing_values=[],
                     )
                 )
-                if not response or not response.extracted_values:
-                    continue
-                placeholder = ExtractedField(field_name=name, field_type=name)
-                fields[name] = self.llm.merge_llm_results(placeholder, response, context)
-                llm_calls += 1
+
+            if missing_requests:
+                missing_responses = self.llm.extract_batch_with_llm(
+                    missing_requests,
+                    field_descriptions=custom_descriptions,
+                )
+                for req in missing_requests:
+                    response = missing_responses.get(req.field_name)
+                    if not response or not response.extracted_values:
+                        continue
+                    placeholder = ExtractedField(field_name=req.field_name, field_type=req.field_name)
+                    fields[req.field_name] = self.llm.merge_llm_results(
+                        placeholder,
+                        response,
+                        missing_contexts[req.field_name],
+                    )
+                    llm_calls += 1
 
         fields = self.merger.resolve_conflicts(fields)
         fields = self.engine._post_process(fields)
-
-        # 统一在规则/NER/LLM 全部合并后定位证据，避免每个抽取器重复维护页码/章节逻辑。
-        EvidenceLocator(
-            parsed=parsed,
-            file_path=path,
-            document_id=document_id or path.name,
-        ).enrich_fields(fields)
-        evidence_stats = _evidence_stats(fields)
 
         personnel_records = [
             PersonnelRecord(
@@ -175,6 +221,21 @@ class ExtractionPipeline:
             )
             for c in certificates
         ]
+
+        # 统一在规则/NER/LLM 全部合并后为字段、人员、证书做单次零重开 PDF 证据定位。
+        locator = EvidenceLocator(
+            parsed=parsed,
+            file_path=path,
+            document_id=document_id or path.name,
+        )
+        locator.enrich_fields(fields)
+        locator.enrich_records(
+            personnel_records,
+            certificate_records,
+            raw_personnel=personnel,
+            raw_certificates=certificates,
+        )
+        evidence_stats = _evidence_stats(fields, personnel_records, certificate_records)
 
         stats = {
             "total_fields": len(fields),
@@ -228,17 +289,69 @@ class ExtractionPipeline:
         return kept, len(chunks) - len(kept)
 
 
-def _evidence_stats(fields: dict[str, ExtractedField]) -> dict[str, int]:
+def _evidence_stats(
+    fields: dict[str, ExtractedField],
+    personnel: list[PersonnelRecord] | None = None,
+    certificates: list[CertificateRecord] | None = None,
+) -> dict[str, int]:
     spans = [span for field in fields.values() for span in field.values]
     located = [span for span in spans if span.location is not None and span.location.source_start >= 0]
     paged = [span for span in spans if span.location is not None and span.location.page is not None]
     boxed = [span for span in spans if span.location is not None and span.location.bbox is not None]
+    personnel_located = sum(
+        1 for item in (personnel or []) if item.location is not None and item.location.source_start >= 0
+    )
+    cert_located = sum(
+        1 for item in (certificates or []) if item.location is not None and item.location.source_start >= 0
+    )
     return {
         "evidence_span_count": len(spans),
         "evidence_located_count": len(located),
         "evidence_page_count": len(paged),
         "evidence_bbox_count": len(boxed),
+        "personnel_located_count": personnel_located,
+        "certificates_located_count": cert_located,
     }
+
+
+def _module_shared_context(
+    routed: list[RoutedChunk],
+    module_id: str,
+    full_content: str,
+) -> str:
+    pieces: list[str] = []
+    seen: set[str] = set()
+    for item in routed:
+        if item.module_id != module_id:
+            continue
+        text = item.chunk.content.strip()
+        if text and text not in seen:
+            pieces.append(text)
+            seen.add(text)
+        if sum(len(piece) for piece in pieces) >= 2400:
+            break
+    return "\n---\n".join(pieces)[:2400] or full_content[:1600]
+
+
+def _shared_missing_field_context(
+    routed: list[RoutedChunk],
+    router: ModuleRouter,
+    field_name: str,
+    full_content: str,
+    *,
+    module_context_cache: dict[str, str],
+) -> str:
+    # 将同一模块的缺失字段对齐到同一份模块上下文，使 LLMRouter 自动把它们合并为单次批量请求。
+    field_def = FIELD_REGISTRY.get(field_name)
+    active_modules = {item.module_id for item in routed if item.module_id != "general"}
+    if field_def and field_def.modules:
+        matching_modules = [m for m in field_def.modules if m in active_modules]
+        if len(matching_modules) == 1:
+            mod_id = matching_modules[0]
+            if mod_id not in module_context_cache:
+                module_context_cache[mod_id] = _module_shared_context(routed, mod_id, full_content)
+            return module_context_cache[mod_id]
+    return _missing_field_context(routed, router, field_name, full_content)
 
 
 def _missing_field_context(
@@ -255,7 +368,7 @@ def _missing_field_context(
             seen.add(text)
         if sum(len(piece) for piece in pieces) >= 2400:
             break
-    return "\n---\n".join(pieces)[:2400] or full_content[:1200]
+    return "\n---\n".join(pieces)[:2400] or full_content[:1600]
 
 
 def _chunk_offset(full_content: str, chunk: ChunkInfo) -> int:

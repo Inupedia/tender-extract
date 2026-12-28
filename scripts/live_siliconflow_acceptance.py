@@ -66,9 +66,10 @@ def main() -> int:
         raise SystemExit("SILICONFLOW_API_KEY is required")
 
     cache_dir = Path(".cache/live-siliconflow")
-    cache_file = cache_dir / "llm_cache.json"
-    if cache_file.exists():
-        cache_file.unlink()
+    for name in ("llm_cache.json", "llm_cache.sqlite3", "llm_cache.sqlite3-wal", "llm_cache.sqlite3-shm"):
+        cache_file = cache_dir / name
+        if cache_file.exists():
+            cache_file.unlink()
 
     config = ProcessingConfig(
         llm_provider="siliconflow",

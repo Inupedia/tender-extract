@@ -46,9 +46,17 @@ def mask_result(result: ExtractionResult) -> ExtractionResult:
         data = person.model_dump()
         if data.get("id_card"):
             data["id_card"] = mask_id_card(data["id_card"])
+        loc = data.get("location")
+        if isinstance(loc, dict) and loc.get("source_text"):
+            loc["source_text"] = mask_text(loc["source_text"])
         masked_people.append(PersonnelRecord.model_validate(data))
     result.personnel = masked_people
-    result.certificates = [
-        CertificateRecord.model_validate(c.model_dump()) for c in result.certificates
-    ]
+    masked_certs: list[CertificateRecord] = []
+    for cert in result.certificates:
+        cdata = cert.model_dump()
+        cloc = cdata.get("location")
+        if isinstance(cloc, dict) and cloc.get("source_text"):
+            cloc["source_text"] = mask_text(cloc["source_text"])
+        masked_certs.append(CertificateRecord.model_validate(cdata))
+    result.certificates = masked_certs
     return result

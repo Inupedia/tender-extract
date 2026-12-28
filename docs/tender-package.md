@@ -143,6 +143,19 @@ tender-package extract ./package.yaml \
 
 API key 不应写入 manifest 或提交到仓库。
 
+## HTTP API
+
+在容器或微服务部署中，可直接通过 `POST /v1/package/extract` 一次上传 `manifest`（JSON 或 YAML）与全部项目文件，服务端仅绑定本次请求上传的文件并返回相同的 `PackageExtractionResult`：
+
+```bash
+curl -s \
+  -F 'manifest={"package_id":"pkg-01","documents":[{"id":"tender","path":"tender.pdf","role":"tender"},{"id":"amend-1","path":"amendment.pdf","role":"amendment"},{"id":"bid-a","path":"bid-a.pdf","role":"bid","bidder":"甲公司"}]}' \
+  -F "files=@tender.pdf" \
+  -F "files=@amendment.pdf" \
+  -F "files=@bid-a.pdf" \
+  "http://localhost:8000/v1/package/extract?llm_provider=none"
+```
+
 ## Why this matters
 
 后续的页码/BBox 证据定位、Requirement/Compliance Matrix 和项目级风险分析都需要稳定的“项目、文件、版本、投标人、有效值来源”关系。Tender Package 是这些能力的基础数据模型，而不是简单的批量文件处理器。

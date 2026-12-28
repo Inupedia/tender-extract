@@ -52,6 +52,8 @@ class ParsedDocument:
     metadata: Dict[str, Any] = field(default_factory=dict)
     tables: list = field(default_factory=list)  # 提取的表格数据
     page_contents: list = field(default_factory=list)  # 按页的内容
+    page_segments: list = field(default_factory=list)  # [(page_num, char_start, char_end), ...]
+    pdf_page_geometry: Dict[int, Dict[str, Any]] = field(default_factory=dict)  # 单次解析缓存的页面文本坐标
 
 
 class DocumentParser:
@@ -219,48 +221,84 @@ class DocumentParser:
         doc = pymupdf.open(file_path)
         pages_content = []
         all_tables = []
-        markdown_parts = []
+        page_markdown_chunks: list[tuple[int, str]] = []
+        pdf_page_geometry: Dict[int, Dict[str, Any]] = {}
         ocr_pages = 0
 
-        for page_num, page in enumerate(doc):
-            is_scanned = self._is_scanned_page(page)
+        try:
+            for page_num, page in enumerate(doc):
+                pno = page_num + 1
+                page_width = round(float(page.rect.width), 3)
+                page_height = round(float(page.rect.height), 3)
+                is_scanned = self._is_scanned_page(page)
 
-            if is_scanned and self.use_ocr:
-                # 扫描页 → OCR 识别
-                ocr_pages += 1
-                logger.info(f"  第{page_num+1}页: 扫描页，使用 OCR 识别")
-                ocr_text = self._ocr_page(page)
-                pages_content.append(ocr_text)
-                markdown_parts.append(f"<!-- OCR page {page_num+1} -->\n{ocr_text}")
-            else:
-                # 文字页 → PyMuPDF 直接提取
-                page_text = page.get_text("text")
-                pages_content.append(page_text)
+                if is_scanned and self.use_ocr:
+                    # 扫描页 → OCR 识别
+                    ocr_pages += 1
+                    logger.info(f"  第{pno}页: 扫描页，使用 OCR 识别")
+                    ocr_text = self._ocr_page(page)
+                    pages_content.append(ocr_text)
+                    cleaned_page = self._clean_pdf_content(f"<!-- OCR page {pno} -->\n{ocr_text}")
+                    if cleaned_page:
+                        page_markdown_chunks.append((pno, cleaned_page))
+                    pdf_page_geometry[pno] = {
+                        "width": page_width,
+                        "height": page_height,
+                        "lines": [],
+                    }
+                else:
+                    # 文字页 → PyMuPDF 单次提取文本、表格与坐标几何索引
+                    page_text = page.get_text("text")
+                    pages_content.append(page_text)
 
-                tables = page.find_tables()
-                table_bboxes = []
-                for table in tables:
-                    table_data = table.extract()
-                    bbox = getattr(table, "bbox", None)
-                    if bbox:
-                        table_bboxes.append(bbox)
-                    if table_data:
-                        all_tables.append({
-                            'page': page_num + 1,
-                            'data': table_data
-                        })
-                        markdown_parts.append(self._table_to_markdown(table_data))
+                    page_parts: list[str] = []
+                    tables = page.find_tables()
+                    table_bboxes = []
+                    for table in tables:
+                        table_data = table.extract()
+                        bbox = getattr(table, "bbox", None)
+                        if bbox:
+                            table_bboxes.append(bbox)
+                        if table_data:
+                            all_tables.append({
+                                'page': pno,
+                                'data': table_data
+                            })
+                            table_md = self._table_to_markdown(table_data)
+                            if table_md:
+                                page_parts.append(table_md)
 
-                blocks = page.get_text("dict")["blocks"]
-                page_markdown = self._blocks_to_markdown(
-                    blocks, page_num + 1, skip_bboxes=table_bboxes
-                )
-                markdown_parts.append(page_markdown)
+                    blocks = page.get_text("dict")["blocks"]
+                    pdf_page_geometry[pno] = {
+                        "width": page_width,
+                        "height": page_height,
+                        "lines": self._extract_page_geometry_lines(blocks),
+                    }
+                    page_markdown = self._blocks_to_markdown(
+                        blocks, pno, skip_bboxes=table_bboxes
+                    )
+                    if page_markdown:
+                        page_parts.append(page_markdown)
 
-        doc.close()
+                    cleaned_page = self._clean_pdf_content("\n\n".join(page_parts))
+                    if cleaned_page:
+                        page_markdown_chunks.append((pno, cleaned_page))
+        finally:
+            doc.close()
 
-        content = "\n\n".join(markdown_parts)
-        content = self._clean_pdf_content(content)
+        page_segments: list[tuple[int, int, int]] = []
+        joined_parts: list[str] = []
+        cursor = 0
+        for pno, chunk_text in page_markdown_chunks:
+            if joined_parts:
+                cursor += 2  # "\n\n" separator
+            start = cursor
+            end = start + len(chunk_text)
+            page_segments.append((pno, start, end))
+            joined_parts.append(chunk_text)
+            cursor = end
+
+        content = "\n\n".join(joined_parts)
 
         metadata = {
             'page_count': len(pages_content),
@@ -277,8 +315,64 @@ class DocumentParser:
             total_pages=len(pages_content),
             metadata=metadata,
             tables=all_tables,
-            page_contents=pages_content
+            page_contents=pages_content,
+            page_segments=page_segments,
+            pdf_page_geometry=pdf_page_geometry,
         )
+
+    @staticmethod
+    def _extract_page_geometry_lines(blocks: list) -> list[dict[str, Any]]:
+        """从 PyMuPDF blocks 中收集行/span 文本与坐标，供证据定位阶段零 I/O 查询 bbox。"""
+        geometry_lines: list[dict[str, Any]] = []
+        for block in blocks:
+            if block.get("type") != 0:
+                continue
+            for line_data in block.get("lines", []):
+                raw_spans = []
+                raw_parts: list[str] = []
+                compact_parts: list[str] = []
+                compact_map: list[tuple[int, int, int]] = []  # (span_idx, char_idx_in_span, compact_idx)
+                compact_cursor = 0
+
+                for span in line_data.get("spans", []):
+                    raw_text = span.get("text", "")
+                    bbox = span.get("bbox")
+                    if not raw_text or not bbox or len(bbox) != 4:
+                        continue
+                    span_idx = len(raw_spans)
+                    sx0, sy0, sx1, sy1 = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+                    raw_spans.append((raw_text, sx0, sy0, sx1, sy1))
+                    raw_parts.append(raw_text)
+                    for char_i, ch in enumerate(raw_text):
+                        if not ch.isspace():
+                            compact_parts.append(ch)
+                            compact_map.append((span_idx, char_i, compact_cursor))
+                            compact_cursor += 1
+
+                if not raw_spans:
+                    continue
+                line_text = "".join(raw_parts)
+                compact_text = "".join(compact_parts)
+                if not compact_text:
+                    continue
+                lb = line_data.get("bbox")
+                if lb and len(lb) == 4:
+                    line_bbox = (float(lb[0]), float(lb[1]), float(lb[2]), float(lb[3]))
+                else:
+                    line_bbox = (
+                        min(s[1] for s in raw_spans),
+                        min(s[2] for s in raw_spans),
+                        max(s[3] for s in raw_spans),
+                        max(s[4] for s in raw_spans),
+                    )
+                geometry_lines.append({
+                    "text": line_text,
+                    "compact": compact_text,
+                    "bbox": line_bbox,
+                    "spans": raw_spans,
+                    "compact_map": compact_map,
+                })
+        return geometry_lines
 
     def _blocks_to_markdown(self, blocks: list, page_num: int, skip_bboxes: list | None = None) -> str:
         """将 PDF 文本块转换为 Markdown。与表格 bbox 重叠的块跳过，避免重复抽取。"""

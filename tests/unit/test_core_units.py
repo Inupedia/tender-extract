@@ -41,10 +41,6 @@ def test_dedupe_marks_exact_duplicate_by_fingerprint():
     assert results[2].is_duplicate is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="known bug: raw single-digit numeric captures are dropped by len(raw) < 2 before amount cleaning",
-)
 def test_single_digit_wan_deposit_is_not_dropped():
     fields = ExtractionEngine().extract_all_fields("投标保证金：5万元")
 

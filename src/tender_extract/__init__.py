@@ -1,26 +1,30 @@
 """
 tender-extract: 面向中文标书的混合抽取流水线
 
-架构：解析层 → 切块层 → 路由层 → 抽取层(Regex+NER+LLM) → 合并层
+架构：单次解析与几何索引 → 切块与模块路由 → 规则抽取 → 批量按需 LLM → 合并与全量证据定位
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __author__ = "Tender Extract Team"
 
 from .schema import (
+    BoundingBox,
+    CertificateRecord,
+    CustomFieldSpec,
+    DocumentMetadata,
+    EvidenceLocation,
     EvidenceSpan,
     ExtractedField,
-    DocumentMetadata,
     ExtractionResult,
-    ProcessingConfig,
     PersonnelRecord,
-    CertificateRecord,
+    ProcessingConfig,
 )
 from .preprocess import MarkdownPreprocessor
 from .chunker import DocumentChunker, ChunkingConfig
 from .rules import RuleExtractor
 from .ner import NERExtractor
 from .dedupe import DeduplicationEngine
+from .llm_cache import LLMCacheStore, get_llm_cache_store
 from .llm_router import LLMRouter
 from .merge import FieldMerger
 from .pipeline import ExtractionPipeline
@@ -33,8 +37,11 @@ from .personnel_extractor import PersonnelExtractor, PersonnelInfo, CertificateI
 TenderExtractor = ExtractionPipeline
 
 __all__ = [
+    "BoundingBox",
+    "EvidenceLocation",
     "EvidenceSpan",
     "ExtractedField",
+    "CustomFieldSpec",
     "DocumentMetadata",
     "ExtractionResult",
     "ProcessingConfig",
@@ -46,6 +53,8 @@ __all__ = [
     "RuleExtractor",
     "NERExtractor",
     "DeduplicationEngine",
+    "LLMCacheStore",
+    "get_llm_cache_store",
     "LLMRouter",
     "FieldMerger",
     "TenderExtractor",

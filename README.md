@@ -117,9 +117,10 @@ PDF / DOCX / Markdown / TXT
 
 | 能力 | 做什么 |
 |---|---|
-| **混合抽取** | 规则、词典、NER 与可选 LLM 复核组合使用 |
-| **证据定位** | 保留文件、页码、原文片段，PDF 可进一步保留 bbox |
-| **项目级多文件** | 招标文件、补遗、澄清、多个投标人文件统一处理，同时保留版本与投标人边界 |
+| **混合抽取** | 规则、词典、NER 与按上下文批量合并的 LLM 复核组合使用，支持动态自定义字段（`custom_fields`） |
+| **语义细分** | 独立区分 `budget_amount`（预算金额）、`max_price_limit`（最高限价）、`bid_amount`（报价）、`procurement_agent`（代理机构） |
+| **证据定位** | 单次解析建立页面几何索引，字段、人员（`personnel`）与证书（`certificates`）均保留文件、页码、原文与 PDF `bbox` |
+| **项目级多文件** | 招标文件、补遗、澄清、多个投标人文件统一处理（CLI 与 HTTP `/v1/package/extract`），保留版本与投标人边界 |
 | **人工复核** | 接受、修改、驳回低置信结果，并回流为标注数据 |
 | **质量评测** | Precision / Recall / F1 与 CI 质量门禁 |
 | **多种入口** | Python CLI、HTTP API、Docker / GHCR |
@@ -136,10 +137,12 @@ PDF / DOCX / Markdown / TXT
 ## HTTP 服务
 
 ```text
-GET  /healthz        健康检查
-GET  /v1/info        版本与能力
-GET  /v1/providers   Provider 发现与配置元数据
-POST /v1/extract     上传文档并返回结构化结果
+GET  /healthz             健康检查
+GET  /v1/info             版本与运行时能力发现
+GET  /v1/providers        Provider 发现与配置元数据
+POST /v1/extract          单文件结构化抽取（支持 ?custom_fields=[...] 动态字段）
+POST /v1/extract/batch    多文件批量独立抽取（复用引擎与 SQLite+TTL 缓存）
+POST /v1/package/extract  项目级多文件标书包抽取（自动处理补遗替代与多投标人隔离）
 ```
 
 <details>

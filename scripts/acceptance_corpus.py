@@ -24,7 +24,7 @@ def _span_stats(result) -> tuple[int, int, int]:
     return len(located), len(page_located), len(bbox_located)
 
 
-def _field_details(result, limit: int = 10) -> dict[str, dict]:
+def _field_details(result, limit: int = 25) -> dict[str, dict]:
     ranked = sorted(result.fields.items(), key=lambda item: item[1].confidence, reverse=True)
     output: dict[str, dict] = {}
     for name, field in ranked[:limit]:

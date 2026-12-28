@@ -54,8 +54,10 @@ For text PDFs the locator provides:
 - unified-Markdown character span
 - line number
 - inferred section path when headings are available
-- 1-based physical page
-- bounding box in PDF points when the extracted value can be found by PyMuPDF
+- 1-based physical page (via single-pass page character-offset segments, avoiding cross-page duplicate-value drift)
+- bounding box in PDF points resolved from in-memory single-pass page geometry (supporting whitespace-normalized and multi-line wrapped values without reopening the PDF)
+
+In addition to `ExtractedField` spans, `PersonnelRecord` (`result.personnel`) and `CertificateRecord` (`result.certificates`) also carry an optional `location: EvidenceLocation` object with full page/line/bbox provenance and PII redaction on `location.source_text`.
 
 For OCR pages the page number can still be recovered from OCR page text, but
 `bbox` stays `null` unless reliable geometry exists. PR4 deliberately does not
@@ -135,6 +137,8 @@ output redaction.
 - `evidence_located_count`
 - `evidence_page_count`
 - `evidence_bbox_count`
+- `personnel_located_count`
+- `certificates_located_count`
 
 These metrics make evidence quality measurable instead of silently assuming every
 extracted field is equally traceable.

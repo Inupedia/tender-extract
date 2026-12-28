@@ -71,6 +71,7 @@ class PersonnelRecord(BaseModel):
     certificates: list[dict[str, str]] = Field(default_factory=list)
     contact: str = ""
     confidence: float = 0.0
+    location: Optional[EvidenceLocation] = Field(None, description="源文档结构化定位")
 
 
 class CertificateRecord(BaseModel):
@@ -82,6 +83,7 @@ class CertificateRecord(BaseModel):
     issuer: str = ""
     level: str = ""
     major: str = ""
+    location: Optional[EvidenceLocation] = Field(None, description="源文档结构化定位")
 
 
 class DocumentMetadata(BaseModel):
@@ -134,6 +136,18 @@ class ChunkInfo(BaseModel):
     fingerprint: str = ""
 
 
+class CustomFieldSpec(BaseModel):
+    """调用方动态指定的自定义抽取字段定义。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(..., min_length=1, description="字段名称，如 warranty_period")
+    description: str = Field("", description="字段语义说明，供 LLM 理解")
+    patterns: list[str] = Field(default_factory=list, description="可选自定义正则表达式列表")
+    confidence: float = Field(0.9, ge=0.0, le=1.0, description="正则匹配默认置信度")
+    llm_extract: bool = Field(True, description="规则未命中或低置信时是否启用 LLM 抽取")
+
+
 class ProcessingConfig(BaseModel):
     """运行时配置。CLI 参数覆盖文件配置。"""
 
@@ -144,10 +158,17 @@ class ProcessingConfig(BaseModel):
     llm_model: Optional[str] = None
     llm_base_url: Optional[str] = None
     llm_api_key: Optional[str] = None
+    llm_timeout: float = Field(60.0, gt=0.0)
+    llm_max_tokens: int = Field(800, ge=64)
+    llm_temperature: float = Field(0.1, ge=0.0, le=2.0)
+    llm_batch_size: int = Field(6, ge=1, le=20)
+    llm_max_concurrency: int = Field(4, ge=1, le=16)
     confidence_threshold: float = 0.7
     max_chunk_tokens: int = 800
     overlap_tokens: int = 100
     cache_dir: str = ".cache"
+    cache_ttl_hours: float = Field(24.0, ge=0.0)
+    cache_max_entries: int = Field(10000, ge=1)
     enable_dedupe: bool = False
     enable_similarity_check: bool = False
     use_modules: bool = True
@@ -156,5 +177,6 @@ class ProcessingConfig(BaseModel):
     debug: bool = False
     persist_llm_cache: bool = True
     custom_patterns: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    custom_fields: list[CustomFieldSpec] = Field(default_factory=list)
     recover_missing_fields_with_llm: bool = True
     redact_pii_for_cloud_llm: bool = True

@@ -39,9 +39,9 @@ AMOUNT_PATTERNS: List[PatternDef] = [
     PatternDef(
         r'投标金额[：:]\s*(?:人民币)\s*([壹贰叁肆伍陆柒捌玖拾佰仟万亿零]+(?:元[整]?)?)',
         0.95, "大写金额-投标金额"),
-    # 投标金额后跟括号内的数字金额
+    # 投标金额后跟括号内的数字金额（限定同一行且带货币符号或至少3位金额）
     PatternDef(
-        r'投标金额[：:][^（(]*[（(][¥￥]?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*[)）]',
+        r'投标金额[：:][^（(\r\n]{1,60}[（(](?:[¥￥]\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]{2,}(?:\.\d{1,2})?)\s*(?:万)?元)[)）]',
         0.90, "括号数字金额"),
 
     # 带标签的金额
@@ -105,9 +105,9 @@ DEPOSIT_PATTERNS: List[PatternDef] = [
     PatternDef(
         r'保证金[：:]\s*(?:人民币)\s*([壹贰叁肆伍陆柒捌玖拾佰仟万亿零]+(?:元[整]?)?)',
         0.90, "大写保证金"),
-    # 括号数字保证金
+    # 括号数字保证金（限定同一行，避免吞噬下一行（1）（4）等序号）
     PatternDef(
-        r'保证金[：:][^（(]*[（(][¥￥]?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*[)）]',
+        r'保证金[：:][^（(\r\n]{1,60}[（(][¥￥]\s*(\d[\d,]*(?:\.\d{1,2})?)\s*[)）]',
         0.85, "括号数字保证金"),
 ]
 
@@ -307,16 +307,47 @@ TENDERER_PATTERNS: List[PatternDef] = [
 
 
 # ============================================================
+# 细分金额模式：预算金额 & 最高限价（与通用 bid_amount 并存，供上层精确区分）
+# ============================================================
+BUDGET_AMOUNT_PATTERNS: List[PatternDef] = [
+    PatternDef(
+        r'(?:项目预算|预算金额|采购预算|总预算)(?:[（(][^）)\n]{1,15}[)）])?[：:]\s*(?:人民币)?\s*(\d[\d,]*(?:\.\d{1,6})?)\s*(?:万)?元',
+        0.95, "预算金额-数字"),
+    PatternDef(
+        r'(?:项目预算|预算金额|采购预算)[：:]\s*(?:人民币)?[（(]?(?:大写)?[)）]?\s*([壹贰叁肆伍陆柒捌玖拾佰仟万亿零]+(?:元[整]?)?)',
+        0.95, "预算金额-大写"),
+]
+
+MAX_PRICE_LIMIT_PATTERNS: List[PatternDef] = [
+    PatternDef(
+        r'(?:最高投标限价|最高限价|招标控制价|采购最高限价|拦标价)(?:[（(][^）)\n]{1,15}[)）])?[：:]\s*(?:人民币)?\s*(\d[\d,]*(?:\.\d{1,6})?)\s*(?:万)?元',
+        0.95, "最高限价-数字"),
+    PatternDef(
+        r'(?:最高投标限价|最高限价|招标控制价)[：:]\s*(?:人民币)?[（(]?(?:大写)?[)）]?\s*([壹贰叁肆伍陆柒捌玖拾佰仟万亿零]+(?:元[整]?)?)',
+        0.95, "最高限价-大写"),
+]
+
+PROCUREMENT_AGENT_PATTERNS: List[PatternDef] = [
+    PatternDef(
+        r'(?:采购代理机构|招标代理机构|代理机构)(?:名称)?[：:]\s*([^，。\n]{4,50})',
+        0.95, "采购/招标代理机构"),
+]
+
+
+# ============================================================
 # 汇总：字段到模式的映射
 # ============================================================
 FIELD_PATTERNS: dict = {
     'project_name': PROJECT_NAME_PATTERNS,
     'bid_amount': AMOUNT_PATTERNS,
+    'budget_amount': BUDGET_AMOUNT_PATTERNS,
+    'max_price_limit': MAX_PRICE_LIMIT_PATTERNS,
     'deposit': DEPOSIT_PATTERNS,
     'bid_date': DATE_PATTERNS,
     'contact_info': CONTACT_PATTERNS,
     'bidder': COMPANY_PATTERNS,
     'tenderer': TENDERER_PATTERNS,
+    'procurement_agent': PROCUREMENT_AGENT_PATTERNS,
     'legal_representative': PERSON_PATTERNS,
     'project_number': PROJECT_NUMBER_PATTERNS,
     'business_license': BUSINESS_LICENSE_PATTERNS,

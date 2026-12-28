@@ -249,14 +249,16 @@ def _validate_logical_revisions(documents: list[PackageDocument]) -> None:
 def extract_package(
     manifest: TenderPackageManifest,
     config: ProcessingConfig,
+    *,
+    pipeline: Optional[ExtractionPipeline] = None,
 ) -> PackageExtractionResult:
     resolutions = validate_package_manifest(manifest, check_files=True)
-    pipeline = ExtractionPipeline(config)
+    active_pipeline = pipeline or ExtractionPipeline(config)
     documents: dict[str, PackageDocumentResult] = {}
 
     for document in manifest.documents:
         resolution = resolutions[document.id]
-        extraction = pipeline.extract_file(document.path, document_id=document.id)
+        extraction = active_pipeline.extract_file(document.path, document_id=document.id)
         documents[document.id] = PackageDocumentResult(
             document=document,
             active=resolution.active,
